@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>CSV Route Map with Filter & Export</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw/dist/leaflet.draw.css" />
+  <style>
+    #map { height: 90vh; }
+    #controls {
+      padding: 10px;
+      background: #f0f0f0;
+      display: flex;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <button onclick="enableDraw()">範囲選択</button>
+    <button onclick="downloadCSV()">CSVダウンロード</button>
+  </div>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw/dist/leaflet.draw.js"></script>
+  <script>
+    const map = L.map('map').setView([35.728926, 139.710380], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    const colors = {
+      "ケース1": "red",
+      "ケース2": "blue",
+      "ケース3": "green"
+    };
+
+    let allData = {};        // 元データ
+    let filteredData = {};   // フィルタ後のデータ
+    let activeMarkers = [];
+    let activeLines = [];
+
+    // 初期データ読み込み
+    fetch('/locations')
+      .then(res => res.json())
+      .then(data => {
+        allData = data;
+        filteredData = JSON.parse(JSON.stringify(data)); // 深いコピー
+        drawAll(filteredData);
+      });
+
+    function drawAll(data) {
+      clearMap();
+      Object.keys(data).forEach(name => {
+        const points = data[name];
+        const latlngs = [];
+
+        points.forEach(p => {
+          latlngs.push([p.lat, p.lon]);
+          const marker = L.marker([p.lat, p.lon]).addTo(map)
+            .bindPopup(`<strong>${name}</strong><br>${p.type}<br>${p.timestamp}`);
+          activeMarkers.push({ marker, data: p, name });
+        });
+
+        const line = L.polyline(latlngs, {
+          color: colors[name] || 'gray',
+          weight: 4,
+          opacity: 0.8
+        }).addTo(map);
+        activeLines.push({ line, name });
+      });
+    }
+
+    function clearMap() {
+      activeMarkers.forEach(obj => map.removeLayer(obj.marker));
+      activeLines.forEach(obj => map.removeLayer(obj.line));
+      activeMarkers = [];
+      activeLines = [];
+    }
+
+    // Leaflet.draw 初期化
+    const drawControl = new L.Control.Draw({
+      draw: {
+        polygon: false,
+        circle: false,
+        marker: false,
+        polyline: false,
+        circlemarker: false,
+        rectangle: true
+      },
+      edit: false
+    });
+
+    function enableDraw() {
+      map.addControl(drawControl);
+      map.once('draw:created', function (e) {
+        const bounds = e.layer.getBounds();
+        filterByBounds(bounds);
+        map.removeControl(drawControl);
+      });
+    }
+
+    function filterByBounds(bounds) {
+      const result = {};
+
+      Object.keys(allData).forEach(name => {
+        const filteredPoints = allData[name].filter(p => bounds.contains([p.lat, p.lon]));
+        if (filteredPoints.length > 0) {
+          result[name] = filteredPoints;
+        }
+      });
+
+      filteredData = result;
+      drawAll(filteredData);
+    }
+
+    function downloadCSV() {
+      let csv = "name,lat,lon,type,timestamp\n";
+      Object.keys(filteredData).forEach(name => {
+        filteredData[name].forEach(p => {
+          csv += `${name},${p.lat},${p.lon},${p.type},${p.timestamp}\n`;
+        });
+      });
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", "filtered_data.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  </script>
+</body>
+</html>
